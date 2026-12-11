@@ -52,28 +52,32 @@ router.get('/update', isAuthenticated, (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/", isAuthenticated, async (req, res) => {
-    const userId = req.user.id;
-    const trips = await prisma.trip.findMany({
-        where: {
-            userId: userId,
-        },
-        include: {
-            post: {
-                include: {
-                    location: true
+router.get("/", isAuthenticated, async (req, res, next) => {
+    try {
+        const userId = req.user.id;
+        const trips = await prisma.trip.findMany({
+            where: {
+                userId: userId,
+            },
+            include: {
+                post: {
+                    include: {
+                        location: true
+                    }
                 }
             }
-        }
-    });
+        });
 
-    const owner = true;
+        const owner = true;
 
-    res.render("profile", { 
-        user: req.user,
-        trips: trips,
-        owner: owner,
-    });
+        res.render("profile", {
+            user: req.user,
+            trips: trips,
+            owner: owner,
+        });
+    } catch (e) {
+        next(e);
+    }
 });
 
 /**
@@ -102,36 +106,42 @@ router.get("/", isAuthenticated, async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/:userId", isAuthenticated, async (req, res) => {
-    const user = await prisma.user.findUnique({  //RECOGE EL USUARIO CON EL ID DEL URL
-        where: {
-            id: req.params.userId,
+router.get("/:userId", isAuthenticated, async (req, res, next) => {
+    try {
+        if (req.params.userId === req.user.id) {   // Tu propio perfil se ve en /user
+            return res.redirect("/user");
         }
-    })
 
-    const trips = await prisma.trip.findMany({   //RECOGE SUS VIAJES
-        where: {
-            userId: req.params.userId,
-        },
-        include: {
-            post: {
-                include: {
-                    location: true
+        const user = await prisma.user.findUnique({  //RECOGE EL USUARIO CON EL ID DEL URL
+            where: {
+                id: req.params.userId,
+            }
+        })
+        if (!user) {
+            return res.status(404).send('Usuario no encontrado. <a href="/trip/social">Volver</a>');
+        }
+
+        const trips = await prisma.trip.findMany({   //RECOGE SUS VIAJES
+            where: {
+                userId: req.params.userId,
+            },
+            include: {
+                post: {
+                    include: {
+                        location: true
+                    }
                 }
             }
-        }
-    })
+        })
 
-    const owner = req.user.id === req.params.userId; // Si el userId guardado en req.user (Express-session) es igual al usuario de la url (req.params.userId) --> true
-
-    if(req.params.userId === req.user.id){
-        res.redirect("/user")
+        res.render("profile", {
+            user: user,
+            trips: trips,
+            owner: false,
+        });
+    } catch (e) {
+        next(e);
     }
-    res.render("profile", {
-        user: user,
-        trips: trips,
-        owner: owner,
-    });
 });
 
 /**
@@ -171,20 +181,23 @@ router.get("/:userId", isAuthenticated, async (req, res) => {
  */
 router.put('/update', isAuthenticated, upload.single('photo'), async (req, res) => {
     try {
-        const b64 = Buffer.from(req.file.buffer).toString("base64");
-        let dataURI = "data:" + req.file.mimetype + ";base64," + b64;
+        const data = {};
+        if (req.body.username) data.username = req.body.username;
+        if (req.body.email) data.email = req.body.email;
 
-        const cldRes = await handleUpload(dataURI);
+        if (req.file) {   // La foto es opcional: se puede cambiar el nombre o el email sin subir otra
+            const b64 = Buffer.from(req.file.buffer).toString("base64");
+            let dataURI = "data:" + req.file.mimetype + ";base64," + b64;
+
+            const cldRes = await handleUpload(dataURI);
+            data.photo = cldRes.secure_url;
+        }
 
         await prisma.user.update({
             where: {
                 id: req.user.id,
             },
-            data: {
-                username: req.body.username,
-                email: req.body.email,
-                photo: cldRes.secure_url,
-            },
+            data: data,
         });
         res.redirect('/user');
     } catch (error) {
@@ -218,56 +231,28 @@ router.delete("/delete", isAuthenticated, async (req, res) => {
     try {
         const userId = req.user.id;   // Recoge el ID del usuario que se va a eliminar
 
-        const tripsToDelete = await prisma.trip.findMany({   // Busca todos los viajes del usuario
+        const postsToDelete = await prisma.post.findMany({   // Busca todos los posts de los viajes del usuario
             where: {
-                userId: userId
+                trip: { userId: userId }
             }
         });
+        const postIds = postsToDelete.map((post) => post.id);
 
-        for (const trip of tripsToDelete) {
-            const postsToDelete = await prisma.post.findMany({
-                where: {
-                    tripId: trip.id
-                }
-            });
+        // Borra todo en una transacción: ubicaciones, comentarios (los de sus posts y los que escribió en posts ajenos),
+        // posts, viajes y el propio usuario
+        await prisma.$transaction([
+            prisma.location.deleteMany({ where: { postId: { in: postIds } } }),
+            prisma.comment.deleteMany({ where: { OR: [{ postId: { in: postIds } }, { userId: userId }] } }),
+            prisma.post.deleteMany({ where: { id: { in: postIds } } }),
+            prisma.trip.deleteMany({ where: { userId: userId } }),
+            prisma.user.delete({ where: { id: userId } }),
+        ]);
 
-            for (const post of postsToDelete) {
-                await prisma.location.delete({
-                    where: {
-                        postId: post.id
-                    }
-                });
-                await prisma.comment.deleteMany({
-                    where: {
-                        postId: post.id
-                    }
-                });
-                await prisma.post.delete({
-                    where: {
-                        id: post.id
-                    }
-                });
-            }
-        }
-
-        // Elimina los viajes del usuario
-        await prisma.trip.deleteMany({
-            where: {
-                userId: userId
-            }
-        });
-
-        // Elimina al usuario
-        await prisma.user.delete({
-            where: {
-                id: userId
-            }
-        });
-
-        res.redirect(`/user`);
+        // Cierra la sesión: el usuario ya no existe
+        req.logout(() => res.redirect('/auth/login-page'));
     } catch (e) {
         console.log(e);
-        res.json('Server error');
+        res.status(500).send('Error al borrar la cuenta. <a href="/user">Volver</a>');
     }
 })
 

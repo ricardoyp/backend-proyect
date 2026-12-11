@@ -186,8 +186,11 @@ router.get('/:tripId', isAuthenticated, async (req, res) => {
                 }
             }
         })
+        if (!trip) {
+            return res.status(404).send('Viaje no encontrado. <a href="/trip/social">Volver</a>');
+        }
         const owner = req.user.id === trip.userId; // Si el userId guardado en req.user (Express-session) es igual al creador del trip (trip.userId) --> true
-        res.render('trip', { 
+        res.render('trip', {
             trip: trip,
             owner: owner,
             mapBoxApiKey: process.env.MAPBOX_API_KEY, 
@@ -233,7 +236,10 @@ router.get('/updateName/:tripId', isAuthenticated, async (req, res) => {
                 id: req.params.tripId
             }
         })
-        res.render('updateTripName', { 
+        if (!trip || trip.userId !== userId) {   // Solo el dueño puede renombrar su viaje
+            return res.redirect('/user');
+        }
+        res.render('updateTripName', {
             trip: trip,
             userId: userId,
             error: req.flash('error') 
@@ -286,16 +292,25 @@ router.get('/updateName/:tripId', isAuthenticated, async (req, res) => {
  *       500:
  *         description: Server error
  */ 
-router.put('/updateName/:tripId', isAuthenticated, async (req, res) => {
-    const trip = await prisma.trip.update({
-        where: {
-            id: req.params.tripId,
-        },
-        data: {
-            name: req.body.nameTrip
-        },
-    });
-    res.redirect(`/trip/${trip.id}`);
+router.put('/updateName/:tripId', isAuthenticated, async (req, res, next) => {
+    try {
+        // updateMany con userId: solo actualiza si el viaje es del usuario conectado
+        const result = await prisma.trip.updateMany({
+            where: {
+                id: req.params.tripId,
+                userId: req.user.id,
+            },
+            data: {
+                name: req.body.nameTrip
+            },
+        });
+        if (result.count === 0) {
+            return res.redirect('/user');
+        }
+        res.redirect(`/trip/${req.params.tripId}`);
+    } catch (e) {
+        next(e);
+    }
 })
 
 /**
@@ -334,41 +349,30 @@ router.delete("/deleteTrip", isAuthenticated, async (req, res) => {
     try {
         const tripId = req.body.tripId;   //RECOGE EL ID DEL VIAJE QUE SE VA A ELIMINAR
 
+        const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+        if (!trip || trip.userId !== req.user.id) {   // Solo el dueño puede borrar su viaje
+            return res.redirect('/user');
+        }
+
         const postsToDelete = await prisma.post.findMany({   //BUSCA TODOS LOS POSTS DE ESE VIAJE
             where: {
                 tripId: tripId
             }
         });
+        const postIds = postsToDelete.map((post) => post.id);
 
-        for (const post of postsToDelete) {
-            await prisma.location.delete({
-                where: {
-                    postId: post.id
-                }
-            });
-            await prisma.comment.deleteMany({
-                where: {
-                    postId: post.id
-                }
-            })
-            await prisma.post.delete({
-                where: {
-                    id: post.id
-                }
-            });
-        }
+        // Borra todo en una transacción: si algo falla no queda el viaje a medias
+        await prisma.$transaction([
+            prisma.location.deleteMany({ where: { postId: { in: postIds } } }),
+            prisma.comment.deleteMany({ where: { postId: { in: postIds } } }),
+            prisma.post.deleteMany({ where: { tripId: tripId } }),
+            prisma.trip.delete({ where: { id: tripId } }),
+        ]);
 
-        // Eliminar el viaje
-        await prisma.trip.delete({
-            where: {
-                id: tripId
-            }
-        });
-
-        res.redirect(`/auth/login-page`);
+        res.redirect('/user');
     } catch (e) {
         console.log(e);
-        res.json('Server error');
+        res.status(500).send('Error al borrar el viaje. <a href="/user">Volver</a>');
     }
 
 })

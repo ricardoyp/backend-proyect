@@ -50,17 +50,23 @@ const isAuthenticated = require('..//middleware/isAuthenticated');
  *       500:
  *         description: Server error
  */
-router.post("/post", isAuthenticated, async (req, res) => {
+router.post("/post", isAuthenticated, async (req, res, next) => {
     const tripId = req.body.tripId;
-    
-    await prisma.comment.create({
-        data: {
-            userId: req.user.id,
-            postId: req.body.postId,
-            text: req.body.comment
+
+    try {
+        if (req.body.comment && req.body.comment.trim()) {   // Ignora comentarios vacíos
+            await prisma.comment.create({
+                data: {
+                    userId: req.user.id,
+                    postId: req.body.postId,
+                    text: req.body.comment.trim()
+                }
+            })
         }
-    })
-    res.redirect(`/trip/${tripId}`);
+        res.redirect(`/trip/${tripId}`);
+    } catch (e) {
+        next(e);
+    }
 })
 
 module.exports = router;

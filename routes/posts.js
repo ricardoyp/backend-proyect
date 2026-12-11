@@ -63,14 +63,23 @@ const isAuthenticated = require('..//middleware/isAuthenticated');
  */
 router.post('/create/:tripId', isAuthenticated, upload.single('photo'), async (req, res) => {
     try {
+        const tripId = req.params.tripId;   //RECOGE EL VIAJE DONDE SE CREA EL POST
+
+        const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+        if (!trip || trip.userId !== req.user.id) {   // Solo el dueño puede añadir posts a su viaje
+            return res.redirect('/user');
+        }
+        if (!req.file || !req.body.location) {
+            req.flash('error', 'Añade una foto y una ubicación');
+            return res.redirect(`/posts/create/${tripId}`);
+        }
+
         const coordinates = req.body.location.split(','); //SEPARA LA LOCALIZACION EN UN ARRAY CON LATITUDE Y LONGITUDE
-        
+
         const b64 = Buffer.from(req.file.buffer).toString("base64");   //LOGICA PARA PASAR LA IMAGEN A FORMATO B64
         let dataURI = "data:" + req.file.mimetype + ";base64," + b64;
 
-        const cldRes = await handleUpload(dataURI);  
-
-        const tripId = req.params.tripId;   //RECOGE EL VIAJE DONDE SE CREA EL POST
+        const cldRes = await handleUpload(dataURI);
 
         const post = await prisma.post.create({    //CREA EL POST 
             data: {
@@ -92,7 +101,7 @@ router.post('/create/:tripId', isAuthenticated, upload.single('photo'), async (r
         res.redirect(`/trip/${tripId}`);
     } catch (e) {
         console.log(e);
-        res.json('Server Error');
+        res.status(500).send('Error al crear el post. <a href="/user">Volver</a>');
     }
 });
 
@@ -130,6 +139,9 @@ router.get('/create/:tripId', isAuthenticated, async (req, res) => {
                 id: req.params.tripId
             }
         })
+        if (!trip || trip.userId !== req.user.id) {   // Solo el dueño puede añadir posts a su viaje
+            return res.redirect('/user');
+        }
 
         res.render('postCreate', {  //RENDERIZA EN HBS --> 
             trip: trip,
@@ -182,30 +194,27 @@ router.get('/create/:tripId', isAuthenticated, async (req, res) => {
 router.delete("/deletePost", isAuthenticated, async (req, res) => {
     try {
         const tripId = req.body.tripId; //RECOJO DEL BODY EL ID DEL VIAJE PARA VOLVER CUANDO SE ELIMINE EL POST
-        const postId = req.body.postId; 
+        const postId = req.body.postId;
 
-        await prisma.location.delete({
-            where: {
-                postId: postId
-            }
+        const post = await prisma.post.findUnique({
+            where: { id: postId },
+            include: { trip: true }
         });
+        if (!post || post.trip.userId !== req.user.id) {   // Solo el dueño del viaje puede borrar sus posts
+            return res.redirect(`/trip/${tripId}`);
+        }
 
-        await prisma.comment.deleteMany({
-            where: {
-                postId: postId
-            }
-        });
-
-        await prisma.post.delete({
-            where: {
-                id: postId
-            }
-        })
+        // Borra la ubicación (si la tiene), los comentarios y el post en una transacción
+        await prisma.$transaction([
+            prisma.location.deleteMany({ where: { postId: postId } }),
+            prisma.comment.deleteMany({ where: { postId: postId } }),
+            prisma.post.delete({ where: { id: postId } }),
+        ]);
 
         res.redirect(`/trip/${tripId}`);
     } catch (e) {
         console.log(e);
-        res.json('Server Error');
+        res.status(500).send('Error al borrar el post. <a href="/user">Volver</a>');
     }
 
 })

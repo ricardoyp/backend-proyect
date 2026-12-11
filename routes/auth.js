@@ -157,7 +157,7 @@ router.get("/login-page", (req, res) => {
  *       401:
  *         description: Unauthorized, user is not logged in
  */
-router.get("/logout", (req, res) => {
+router.get("/logout", (req, res, next) => {
     req.logout(function (err) {
         if (err) {
             return next(err);
