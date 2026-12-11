@@ -1,7 +1,10 @@
+require('dotenv').config();                       // Carga las variables del archivo .env en local
+
 const express = require("express");
 
 const app = express();
-const port = 3000;
+const port = process.env.PORT || 3000;            // Render (y otros hostings) asignan el puerto por variable de entorno
+const isProduction = process.env.NODE_ENV === 'production';
 
 const swaggerJsDoc = require("swagger-jsdoc");
 const swaggerUi = require("swagger-ui-express");
@@ -22,11 +25,20 @@ const flash = require('connect-flash');             // Manda mensajes flash
 const methodOverride = require('method-override')   // Usar Put y Delete en formularios
 
 
-app.use(morgan('dev')); 
+if (isProduction) {
+    app.set('trust proxy', 1);                    // Render sirve la app detrás de un proxy HTTPS
+}
+
+app.use(morgan('dev'));
 app.use(session({
-    secret: 'tu_clave_secreta',
+    secret: process.env.SESSION_SECRET || 'clave_solo_para_desarrollo',
     resave: false,
-    saveUninitialized: false
+    saveUninitialized: false,
+    cookie: {
+        secure: isProduction,                     // En producción la cookie de sesión solo viaja por HTTPS
+        httpOnly: true,
+        maxAge: 1000 * 60 * 60 * 24 * 7           // 7 días
+    }
 }));
 
 app.use(express.json());                          // Para poder usar datos que se envian en el cuerpo de la solicitud (req.body)
@@ -62,6 +74,17 @@ const swaggerDocs = swaggerJsDoc(swaggerOptions);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocs));
 
 app.use("/", require("./routes"));
+
+// Página no encontrada
+app.use((req, res) => {
+    res.status(404).send('Página no encontrada. <a href="/">Volver al inicio</a>');
+});
+
+// Errores no controlados: se registran y se responde sin tumbar el servidor
+app.use((err, req, res, next) => {
+    console.error(err);
+    res.status(500).send('Algo ha fallado en el servidor. <a href="/">Volver al inicio</a>');
+});
 
 app.listen(port, () => {
     console.log(`Example app listening on port ${port}`);

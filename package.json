@@ -1,12 +1,12 @@
 {
-  "name": "backend-proyect",
+  "name": "worldwander",
   "version": "1.0.0",
-  "description": "",
+  "description": "Red social de viajes: comparte tus experiencias y sitúalas en un mapa",
   "main": "app.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node app.js",
-    "dev": "nodemon app.js"
+    "dev": "nodemon app.js",
+    "build": "npm install --include=dev && prisma generate && prisma migrate deploy"
   },
   "keywords": [],
   "author": "",
@@ -36,5 +36,8 @@
   },
   "devDependencies": {
     "prisma": "^5.7.1"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
